@@ -3,7 +3,7 @@ use std::io;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
-    Parse(#[from] toml::de::Error),
+    Parse(#[from] serde_yaml::Error),
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -15,7 +15,7 @@ pub enum Error {
 impl Clone for Error {
     fn clone(&self) -> Self {
         match self {
-            Error::Parse(ref err) => Error::Parse(err.clone()),
+            Error::Parse(ref err) => Error::Other(err.to_string()),
             Error::Io(ref err) => Error::Io(io::Error::new(err.kind(), err.to_string())),
             Error::Utf8(ref err) => Error::Utf8(*err),
             Error::Other(msg) => Error::Other(msg.clone()),

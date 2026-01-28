@@ -3,8 +3,8 @@ edition = "2021"
 name = "dora-manifest"
 version = "0.20.0"
 authors = ["Kornel <kornel@geekhood.net>", "Luca Palmieri <rust@lpalmieri.com>"]
-description = "Helper crate to parse and manipulate manifests - `Cargo.toml` files."
-keywords = ["cargo", "metadata", "toml", "serde", "manifest"]
+description = "Helper crate to parse and manipulate Dora manifest - `dora.yaml` files."
+keywords = ["dora", "metadata", "yaml", "serde", "manifest"]
 categories = ["rust-patterns", "parser-implementations"]
 repository = "https://github.com/chrislearn/dora-manifest"
 documentation = "https://docs.rs/dora-manifest"
@@ -17,16 +17,12 @@ path = "src/lib.rs"
 
 [dependencies]
 serde = { version = "1.0.114", features = ["derive"] }
+serde_yaml = "0.9"
 thiserror = "2.0.9"
-toml = { version = "0.8", default-features = false, features = [
-  "parse",
-  "preserve_order",
-] }
 
 [dev-dependencies]
 insta = "1.39.0"
 tempfile = "3.10.1"
-toml = { version = "0.8", default-features = false, features = ["display"] }
 
 [package.metadata.release]
 pre-release-hook = ["git", "cliff", "-o", "--tag", "{{version}}"]

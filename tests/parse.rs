@@ -1,333 +1,254 @@
-use cargo_manifest as lib;
-use cargo_manifest::{Manifest, MaybeInherited};
-use std::fs::read;
-use std::str::FromStr;
+use dora_manifest::{Dataflow, Manifest};
 
 mod utils;
 
+const SAMPLE_MANIFEST: &str = r#"
+nodes:
+  - name: log1
+    lang: python
+    export: true
+    entry: ./log1.py
+    build: pip install numpy pyarrow
+    inputs:
+      - name: tick
+        type: number
+        required: true
+    outputs:
+      - name: data
+        type: number
+
+  - name: sender
+    lang: python
+    export: false
+    entry: ./send_data.py
+    inputs:
+      - name: tick
+        type: number
+        required: true
+    outputs:
+      - name: data
+        type: number
+
+dependencies:
+  out_log:
+    package: log
+    path: ../metadata-log
+    nodes: ["log1", "log2"]
+"#;
+
+const SAMPLE_DATAFLOW: &str = r#"
+graph:
+  - id: send_data
+    proto: "sender"
+    inputs:
+      tick: dora/timer/millis/10
+
+  - id: log_data
+    proto: "out_log/log1"
+    inputs:
+      tick: send_data/data
+"#;
+
 #[test]
-fn own() {
-    let m = Manifest::from_slice(&read("Cargo.toml").unwrap()).unwrap();
-    let package = m.package.as_ref().unwrap();
-    assert_eq!("cargo-manifest", package.name);
-    let m =
-        Manifest::<toml::Value>::from_slice_with_metadata(&read("Cargo.toml").unwrap()).unwrap();
-    let package = m.package.as_ref().unwrap();
-    assert_eq!("cargo-manifest", package.name);
+fn test_parse_manifest_from_str() {
+    let manifest: Manifest = SAMPLE_MANIFEST.parse().unwrap();
+
+    assert_eq!(manifest.nodes.len(), 2);
+
+    // Test first node
+    let log1 = &manifest.nodes[0];
+    assert_eq!(log1.name, "log1");
+    assert_eq!(log1.lang, Some("python".to_string()));
+    assert_eq!(log1.export, Some(true));
+    assert!(log1.is_exported());
+    assert_eq!(log1.entry, Some("./log1.py".to_string()));
+    assert_eq!(log1.build, Some("pip install numpy pyarrow".to_string()));
+
+    // Test inputs
+    assert_eq!(log1.inputs.len(), 1);
+    assert_eq!(log1.inputs[0].name, "tick");
+    assert_eq!(log1.inputs[0].data_type, Some("number".to_string()));
+    assert!(log1.inputs[0].is_required());
+
+    // Test outputs
+    assert_eq!(log1.outputs.len(), 1);
+    assert_eq!(log1.outputs[0].name, "data");
+    assert_eq!(log1.outputs[0].data_type, Some("number".to_string()));
+
+    // Test second node
+    let sender = &manifest.nodes[1];
+    assert_eq!(sender.name, "sender");
+    assert!(!sender.is_exported());
+
+    // Test dependencies
+    let deps = manifest.dependencies.as_ref().unwrap();
+    assert_eq!(deps.len(), 1);
+    let out_log = deps.get("out_log").unwrap();
+    assert_eq!(out_log.package, Some("log".to_string()));
+    assert_eq!(out_log.path, Some("../metadata-log".to_string()));
+    assert_eq!(out_log.nodes, vec!["log1", "log2"]);
+}
+
+#[test]
+fn test_parse_manifest_from_slice() {
+    let manifest = Manifest::from_slice(SAMPLE_MANIFEST.as_bytes()).unwrap();
+    assert_eq!(manifest.nodes.len(), 2);
+}
+
+#[test]
+fn test_parse_manifest_from_file() {
+    let tempdir = utils::prepare(SAMPLE_MANIFEST, vec![]);
+    let manifest = Manifest::from_path(tempdir.path().join("dora.yaml")).unwrap();
+    assert_eq!(manifest.nodes.len(), 2);
+}
+
+#[test]
+fn test_parse_dataflow_from_str() {
+    let dataflow: Dataflow = SAMPLE_DATAFLOW.parse().unwrap();
+
+    assert_eq!(dataflow.graph.len(), 2);
+
+    // Test first node
+    let send_data = &dataflow.graph[0];
+    assert_eq!(send_data.id, "send_data");
+    assert_eq!(send_data.proto, Some("sender".to_string()));
     assert_eq!(
-        Some(MaybeInherited::Local(lib::Edition::E2021)),
-        package.edition
-    );
-}
-
-#[test]
-fn opt_level() {
-    let m = Manifest::from_slice(&read("tests/opt_level.toml").unwrap()).unwrap();
-    insta::assert_debug_snapshot!(m);
-}
-
-#[test]
-fn opt_version() {
-    let m = Manifest::from_path("tests/opt_version.toml").expect("load metadata");
-    insta::assert_debug_snapshot!(m);
-}
-
-#[test]
-fn autobuild() {
-    let manifest = r#"
-    [package]
-    name = "buildrstest"
-    version = "0.2.0"
-    "#;
-    let tempdir = utils::prepare(manifest, vec!["build.rs"]);
-    let m = Manifest::from_path(tempdir.path().join("Cargo.toml")).unwrap();
-    insta::assert_debug_snapshot!(m);
-}
-
-/// Checks that explicit `build` key in Cargo.toml has precedence over auto-detected build.rs file.
-#[test]
-fn metadata() {
-    let manifest = r#"
-    [package]
-    name = "metadata"
-    version = "0.1.0"
-    build = "foobar.rs"
-
-    [lib]
-    path = "lib.rs"
-    "#;
-    let tempdir = utils::prepare(manifest, vec!["build.rs", "lib.rs"]);
-    let m = Manifest::from_path(tempdir.path().join("Cargo.toml")).unwrap();
-    insta::assert_debug_snapshot!(m);
-}
-
-#[test]
-fn readme() {
-    let base = "[package]\nname = \"foo\"\nversion = \"1\"";
-
-    let m = Manifest::from_str(&format!("{}\nreadme = \"hello.md\"", base)).unwrap();
-    let readme = m.package.unwrap().readme.unwrap();
-    assert_eq!(
-        MaybeInherited::Local(lib::StringOrBool::String("hello.md".to_string())),
-        readme
+        send_data.inputs.get("tick"),
+        Some(&"dora/timer/millis/10".to_string())
     );
 
-    let m = Manifest::from_str(&format!("{}\nreadme = true", base)).unwrap();
-    let readme = m.package.unwrap().readme.unwrap();
-    assert_eq!(MaybeInherited::Local(lib::StringOrBool::Bool(true)), readme);
+    // Test parse_proto for local reference
+    let (alias, node) = send_data.parse_proto().unwrap();
+    assert_eq!(alias, None);
+    assert_eq!(node, "sender");
 
-    let m = Manifest::from_str(&format!("{}\nreadme = 1", base));
-    assert!(m.is_err());
+    // Test second node with dependency reference
+    let log_data = &dataflow.graph[1];
+    assert_eq!(log_data.id, "log_data");
+
+    // Test parse_proto for dependency reference
+    let (alias, node) = log_data.parse_proto().unwrap();
+    assert_eq!(alias, Some("out_log"));
+    assert_eq!(node, "log1");
 }
 
 #[test]
-fn legacy() {
-    let m = Manifest::from_slice(
-        br#"[project]
-                name = "foo"
-                version = "1"
-                "#,
-    )
-    .expect("parse old");
-    insta::assert_debug_snapshot!(m);
-
-    let m = Manifest::from_str("name = \"foo\"\nversion=\"1\"").expect("parse bare");
-    insta::assert_debug_snapshot!(m);
-}
-
-// -- Multi-word identifiers can be specified using both snake_case and kebab-case --
-
-/// This test ensures that the snake_case variant is handled correctly for `default-features`
-#[test]
-fn default_features_casing() {
-    let m = Manifest::from_str(
-        r#"
-[package]
-name = "foo"
-version = "1"
-
-[dependencies]
-rusoto_core = { version = "0.45.0", default_features=false, features=["rustls"] }
-"#,
-    )
-    .unwrap();
-    insta::assert_debug_snapshot!(m);
-}
-
-/// This test ensures that the snake_case variant is handled correctly for `build-dependencies`
-#[test]
-fn build_dependencies_casing() {
-    let m = Manifest::from_str(
-        r#"
-[package]
-name = "foo"
-version = "1"
-
-[build_dependencies]
-lazy_static = "1.4.0"
-"#,
-    )
-    .unwrap();
-    insta::assert_debug_snapshot!(m);
-}
-
-/// This test ensures that the snake_case variant is handled correctly for `dev-dependencies`
-#[test]
-fn dev_dependencies_casing() {
-    let m = Manifest::from_str(
-        r#"
-[package]
-name = "foo"
-version = "1"
-
-[dev_dependencies]
-lazy_static = "1.4.0"
-"#,
-    )
-    .unwrap();
-    insta::assert_debug_snapshot!(m);
-}
-
-/// This test ensures that both the kebap-case and the snake_case variant is handled correctly for `proc-macro`
-#[test]
-fn proc_macro_casing() {
-    let m = Manifest::from_str(
-        r#"
-[package]
-name = "foo"
-version = "1"
-
-[lib]
-proc-macro = true
-"#,
-    )
-    .unwrap();
-    insta::assert_debug_snapshot!(m);
-
-    let m = Manifest::from_str(
-        r#"
-[package]
-name = "foo"
-version = "1"
-
-[lib]
-proc_macro = true
-"#,
-    )
-    .unwrap();
-    insta::assert_debug_snapshot!(m);
-}
-
-/// We can work with package properties inherited from the workspace manifest.
-#[test]
-fn package_inheritance() {
-    let m = Manifest::from_str(
-        r#"
-[package]
-name = "bar"
-version.workspace = true
-authors.workspace = true
-description.workspace = true
-documentation.workspace = true
-"#,
-    )
-    .unwrap();
-    insta::assert_debug_snapshot!(m);
-}
-
-/// We can work with lints in package manifest.
-#[test]
-fn package_lints() {
-    let m = Manifest::from_str(
-        r#"
-[package]
-name = "bar"
-version.workspace = true
-
-[lints.rust]
-
-[lints.clippy]
-complexity = { level = "forbid", other = "other_key" }
-"#,
-    )
-    .unwrap();
-    insta::assert_debug_snapshot!(m);
-}
-
-/// We can work with lints inherited from the workspace manifest.
-#[test]
-fn workspace_lints_inheritance() {
-    let m = Manifest::from_str(
-        r#"
-[package]
-name = "bar"
-version.workspace = true
-
-[lints]
-workspace = true
-"#,
-    )
-    .unwrap();
-    insta::assert_debug_snapshot!(m);
-}
-
-/// We can work override lints inherited from the workspace manifest.
-///
-/// At this moment doing this would be a hard error - but `cargo-util-schemas` parses this correctly
-/// Also as per [#13157](https://github.com/rust-lang/cargo/issues/13157), this will be supported in future
-#[test]
-fn workspace_lints_override_inherited() {
-    let m = Manifest::from_str(
-        r#"
-[package]
-name = "bar"
-version.workspace = true
-
-[lints]
-workspace = true
-rust.unused = "forbid"
-clippy.complexity = { level = "deny" }
-"#,
-    )
-    .unwrap();
-    insta::assert_debug_snapshot!(m);
-
-    let m = Manifest::from_str(
-        r#"
-[package]
-name = "bar"
-version.workspace = true
-
-[lints]
-workspace = true
-
-[lints.rust]
-unused = "forbid"
-
-[lints.clippy]
-complexity = { level = "deny" }
-"#,
-    )
-    .unwrap();
-    insta::assert_debug_snapshot!(m);
+fn test_parse_empty_manifest() {
+    let manifest: Manifest = "".parse().unwrap();
+    assert!(manifest.nodes.is_empty());
+    assert!(manifest.dependencies.is_none());
 }
 
 #[test]
-fn workspace_lints() {
-    let m = Manifest::from_str(
-        r#"
-[workspace]
-members = ["core"]
-[workspace.lints]
-rust.unused = { level = "deny", priority = -1 }
-clippy.complexity = { level = "warn", priority = 1 }
-"#,
-    )
-    .unwrap();
-    insta::assert_debug_snapshot!(m);
-
-    let m = Manifest::from_str(
-        r#"
-[workspace]
-members = ["core"]
-
-[workspace.lints.rust]
-unused = { level = "deny", priority = -1 }
-
-[workspace.lints]
-clippy = { complexity = { level = "warn", priority = 1 }, pedantic = "allow" }
-"#,
-    )
-    .unwrap();
-    insta::assert_debug_snapshot!(m);
+fn test_parse_minimal_manifest() {
+    let yaml = r#"
+nodes:
+  - name: simple_node
+"#;
+    let manifest: Manifest = yaml.parse().unwrap();
+    assert_eq!(manifest.nodes.len(), 1);
+    assert_eq!(manifest.nodes[0].name, "simple_node");
+    assert!(manifest.nodes[0].lang.is_none());
+    assert!(manifest.nodes[0].export.is_none());
+    assert!(!manifest.nodes[0].is_exported());
 }
 
-/// This test ensures that we correctly handle crate dependencies that are deferred to the top-level workspace.
 #[test]
-fn workspace_dependency() {
-    let m = Manifest::from_str(
-        r#"
-[workspace]
-members = ["core"]
-[workspace.dependencies]
-chrono = "0.4"
-serde = { version = "1.0", features = [ "derive" ] }
-"#,
-    )
-    .unwrap();
-    insta::assert_debug_snapshot!(m);
+fn test_parse_git_dependency() {
+    let yaml = r#"
+nodes:
+  - name: test_node
 
-    let m = Manifest::from_str(
-        r#"
-[package]
-name = "core"
-version = "0.1.0"
-[dependencies]
-chrono.workspace = true
-config = "0.13"
-tokio = { workspace = true, features = [ "rt-multi-thread" ] }
-"#,
-    )
-    .unwrap();
-    insta::assert_debug_snapshot!(m);
+dependencies:
+  remote_pkg:
+    git: https://github.com/user/repo.git
+    branch: main
+    nodes: ["node1"]
+"#;
+    let manifest: Manifest = yaml.parse().unwrap();
+    let deps = manifest.dependencies.as_ref().unwrap();
+    let remote = deps.get("remote_pkg").unwrap();
+
+    assert!(remote.is_git());
+    assert!(!remote.is_local());
+    assert_eq!(remote.git, Some("https://github.com/user/repo.git".to_string()));
+    assert_eq!(remote.branch, Some("main".to_string()));
+}
+
+#[test]
+fn test_parse_subflow_node() {
+    let yaml = r#"
+nodes:
+  - name: flow_node
+    export: true
+    entry: ./dataflow.yaml
+    inputs:
+      - name: tick
+        type: number
+        required: true
+        target: inner_node/tick
+"#;
+    let manifest: Manifest = yaml.parse().unwrap();
+    let node = &manifest.nodes[0];
+
+    assert!(node.is_subflow());
+    assert_eq!(node.inputs[0].target, Some("inner_node/tick".to_string()));
+}
+
+#[test]
+fn test_parse_dataflow_with_env() {
+    let yaml = r#"
+graph:
+  - id: test_node
+    proto: "my_node"
+    inputs:
+      data: source/output
+    env:
+      DEBUG: "true"
+      LOG_LEVEL: info
+"#;
+    let dataflow: Dataflow = yaml.parse().unwrap();
+    let node = &dataflow.graph[0];
+
+    assert_eq!(node.env.get("DEBUG"), Some(&"true".to_string()));
+    assert_eq!(node.env.get("LOG_LEVEL"), Some(&"info".to_string()));
+}
+
+#[test]
+fn test_get_node_by_name() {
+    let manifest: Manifest = SAMPLE_MANIFEST.parse().unwrap();
+
+    let log1 = manifest.get_node("log1").unwrap();
+    assert_eq!(log1.name, "log1");
+
+    let sender = manifest.get_node("sender").unwrap();
+    assert_eq!(sender.name, "sender");
+
+    assert!(manifest.get_node("nonexistent").is_none());
+}
+
+#[test]
+fn test_exported_nodes_iterator() {
+    let manifest: Manifest = SAMPLE_MANIFEST.parse().unwrap();
+    let exported: Vec<_> = manifest.exported_nodes().collect();
+
+    assert_eq!(exported.len(), 1);
+    assert_eq!(exported[0].name, "log1");
+}
+
+#[test]
+fn test_dataflow_get_node() {
+    let dataflow: Dataflow = SAMPLE_DATAFLOW.parse().unwrap();
+
+    let send_data = dataflow.get_node("send_data").unwrap();
+    assert_eq!(send_data.id, "send_data");
+
+    assert!(dataflow.get_node("nonexistent").is_none());
+}
+
+#[test]
+fn test_invalid_yaml() {
+    let invalid = "nodes:\n  - name: [invalid";
+    let result: Result<Manifest, _> = invalid.parse();
+    assert!(result.is_err());
 }

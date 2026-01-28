@@ -3,8 +3,8 @@ use tempfile::TempDir;
 pub fn prepare(manifest: &str, extra_files: Vec<&str>) -> TempDir {
     let tempdir = tempfile::tempdir().unwrap();
 
-    // Create `Cargo.toml` manifest file
-    std::fs::write(tempdir.path().join("Cargo.toml"), manifest).unwrap();
+    // Create `dora.yaml` manifest file
+    std::fs::write(tempdir.path().join("dora.yaml"), manifest).unwrap();
 
     // Create extra files
     for file in extra_files {
